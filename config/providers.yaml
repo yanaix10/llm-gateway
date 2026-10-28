@@ -1,0 +1,69 @@
+# Gateway routing, pricing, team quotas, and circuit-breaker thresholds.
+# Cloud models use USD list-rate pricing; local Ollama is priced at 0.0.
+# Add OpenAI/Anthropic entries here alongside OPENAI_API_KEY / ANTHROPIC_API_KEY.
+
+teams:
+  team-a:
+    budget_usd: 50.0
+    budget_window: "30d"   # s / m / h / d units, e.g. "30s", "15m", "12h", "30d"
+    rpm_limit: 60
+  team-b:
+    budget_usd: 10.0
+    budget_window: "30d"
+    rpm_limit: 30
+
+models:
+  - name: groq-fast
+    provider: groq
+    provider_model: qwen/qwen3.8-27b
+    role: cheap
+    cost_per_1k_input: 0.000075
+    cost_per_1k_output: 0.0003
+  - name: groq-capable
+    provider: groq
+    provider_model: openai/gpt-oss-120b
+    role: capable
+    cost_per_1k_input: 0.00015
+    cost_per_1k_output: 0.0006
+  - name: gemini-flash
+    provider: gemini
+    provider_model: gemini-flash-lite-latest
+    role: capable
+    cost_per_1k_input: 0.0001
+    cost_per_1k_output: 0.0004
+  - name: llama3.2
+    provider: ollama
+    provider_model: llama3.2:latest
+    role: cheap
+    cost_per_1k_input: 0.0
+    cost_per_1k_output: 0.0
+
+routing:
+  default_model: groq-capable
+  # Failover order when upstream requests fail.
+  fallback_chain:
+    - groq-capable
+    - gemini-flash
+    - llama3.2
+  smart_routing:
+    enabled: true
+    apply_to: default_and_auto   # default_and_auto | always
+    easy_prompt_max_chars: 200
+    code_blocks_force_hard: true
+    easy_model: groq-fast
+    hard_model: groq-capable
+
+circuit_breaker:
+  failure_threshold: 5
+  reset_timeout_seconds: 30
+
+resilience:
+  timeout_seconds: 30.0
+  max_retries: 1
+  retry_backoff_seconds: 0.25
+  max_connections: 100
+  max_keepalive_connections: 20
+
+cache:
+  enabled: true
+  ttl_seconds: 600

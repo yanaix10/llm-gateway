@@ -1,0 +1,107 @@
+{
+  "id": null,
+  "uid": "llm-gateway-ops",
+  "title": "LLM Gateway Observability",
+  "tags": ["llm-gateway", "prometheus"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "time": { "from": "now-15m", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Request Latency (p50 / p95 / p99)",
+      "gridPos": { "x": 0, "y": 0, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.50, sum(rate(gateway_request_latency_seconds_bucket[1m])) by (le))",
+          "legendFormat": "p50"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(gateway_request_latency_seconds_bucket[1m])) by (le))",
+          "legendFormat": "p95"
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum(rate(gateway_request_latency_seconds_bucket[1m])) by (le))",
+          "legendFormat": "p99"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s" } }
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Spend USD vs Cache Savings USD",
+      "gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "expr": "sum by (team, provider) (gateway_cost_usd_total)",
+          "legendFormat": "spend {{team}}/{{provider}}"
+        },
+        {
+          "expr": "sum by (team) (gateway_cost_saved_usd_total)",
+          "legendFormat": "saved {{team}}"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "currencyUSD" } }
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Errors & Fallbacks Rate",
+      "gridPos": { "x": 0, "y": 8, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "expr": "sum by (provider, reason) (rate(gateway_request_errors_total[1m]))",
+          "legendFormat": "err {{provider}} ({{reason}})"
+        },
+        {
+          "expr": "sum by (from_provider, to_provider) (rate(gateway_fallbacks_total[1m]))",
+          "legendFormat": "fallback {{from_provider}} -> {{to_provider}}"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Circuit Breaker State (0=closed, 1=half_open, 2=open)",
+      "gridPos": { "x": 12, "y": 8, "w": 12, "h": 4 },
+      "targets": [
+        {
+          "expr": "gateway_circuit_breaker_state",
+          "legendFormat": "{{provider}}"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Cache Hits vs Misses",
+      "gridPos": { "x": 12, "y": 12, "w": 12, "h": 4 },
+      "targets": [
+        {
+          "expr": "sum(rate(gateway_cache_hits_total[1m]))",
+          "legendFormat": "hits/s"
+        },
+        {
+          "expr": "sum(rate(gateway_cache_misses_total[1m]))",
+          "legendFormat": "misses/s"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Token Throughput by Provider & Type",
+      "gridPos": { "x": 0, "y": 16, "w": 24, "h": 7 },
+      "targets": [
+        {
+          "expr": "sum by (provider, token_type) (rate(gateway_tokens_total[1m]))",
+          "legendFormat": "{{provider}} {{token_type}}"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,364 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>LLM Gateway - Control Plane</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="wrap">
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <div>
+            <h1>LLM Gateway</h1>
+            <p class="subtitle">Resilient routing | rate limits | circuit breakers | observability</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <div class="pill" id="ready-pill" title="Redis & gateway readiness (/readyz)">
+          <span class="dot dot-unknown" id="ready-dot"></span>
+          <span id="ready-label">checking</span>
+        </div>
+        <div class="pill" id="uptime-pill" title="Gateway process uptime">
+          <span class="mono-dim">up</span>
+          <span id="uptime-label">0s</span>
+        </div>
+        <div class="pill" id="conn" title="WebSocket stream status">
+          <span class="dot dot-unknown" id="conn-dot"></span>
+          <span id="conn-label">connecting</span>
+        </div>
+        <button type="button" class="btn-ghost btn-sm" id="btn-pause-feed" title="Pause or resume live updates">Pause feed</button>
+        <button type="button" class="btn-ghost btn-sm" id="btn-admin-auth" title="Configure Admin API Key">Admin auth</button>
+      </div>
+    </header>
+
+    <nav class="tabs" role="tablist" aria-label="Dashboard sections">
+      <button type="button" class="tab active" role="tab" aria-selected="true" data-tab="overview">Overview &amp; Live Ops</button>
+      <button type="button" class="tab" role="tab" aria-selected="false" data-tab="playground">Playground</button>
+      <button type="button" class="tab" role="tab" aria-selected="false" data-tab="teams">Teams, Keys &amp; Cache</button>
+      <button type="button" class="tab" role="tab" aria-selected="false" data-tab="routing">Routing &amp; Config</button>
+    </nav>
+
+    <!-- ============ TAB 1: OVERVIEW ============ -->
+    <main id="tab-overview" class="tab-panel active">
+      <section class="panel-board" aria-label="Provider breaker panel">
+        <div class="panel-board-head">
+          <div>
+            <h2>Provider Circuit Breakers &amp; Fallback Chain</h2>
+            <p>Each lamp reflects live in-process breaker state. Trip a provider to watch requests fail over automatically across the configured chain.</p>
+          </div>
+          <div id="fallback-chain-strip" class="chain-strip" aria-label="Fallback chain order"></div>
+        </div>
+        <div id="providers" class="lamps"></div>
+      </section>
+
+      <section class="stats-strip" id="stats-row" aria-label="Aggregate stats">
+        <div class="stat"><span class="stat-value" id="stat-requests">0</span><span class="stat-label">requests routed</span></div>
+        <div class="stat"><span class="stat-value" id="stat-fallbacks">0</span><span class="stat-label">fallbacks</span></div>
+        <div class="stat"><span class="stat-value" id="stat-cache">0 (0%)</span><span class="stat-label">cache hits</span></div>
+        <div class="stat"><span class="stat-value" id="stat-errors">0</span><span class="stat-label">errors / 429s</span></div>
+        <div class="stat"><span class="stat-value" id="stat-spend">$0.0000</span><span class="stat-label">total spend</span></div>
+        <div class="stat"><span class="stat-value" id="stat-saved">$0.0000</span><span class="stat-label">cache saved</span></div>
+        <div class="stat"><span class="stat-value" id="stat-p50">-</span><span class="stat-label">p50 latency (ms)</span></div>
+        <div class="stat"><span class="stat-value" id="stat-p90-p99">- / -</span><span class="stat-label">p90 / p99 (ms)</span></div>
+      </section>
+
+      <section class="grid-2">
+        <div class="panel">
+          <div class="panel-head">
+            <h2>Latency Percentiles (recent window)</h2>
+            <div class="legend-inline">
+              <span><i class="swatch" style="background:#3eb489"></i>p50</span>
+              <span><i class="swatch" style="background:#f0a202"></i>p90</span>
+              <span><i class="swatch" style="background:#e6553f"></i>p99</span>
+            </div>
+          </div>
+          <div class="chart-box" id="latency-chart-box"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h2>Traffic Outcomes &amp; Provider Mix</h2>
+            <span class="badge-muted" id="streamed-badge">0 streamed</span>
+          </div>
+          <div class="mix-grid">
+            <div class="chart-box chart-box-sm" id="outcome-chart-box"></div>
+            <div id="provider-mix-list" class="provider-mix"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="grid-1-2">
+        <div class="panel">
+          <div class="panel-head">
+            <h2>Team Quotas &amp; Burst Buckets</h2>
+            <button type="button" class="btn-ghost btn-xs" data-goto-tab="teams">Manage</button>
+          </div>
+          <div id="teams" class="teams"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h2>Recent Activity</h2>
+            <div class="filters">
+              <input id="filter-search" type="search" placeholder="Filter model or req id..." aria-label="Filter activity" />
+              <select id="filter-team" aria-label="Filter by team"><option value="">All teams</option></select>
+              <select id="filter-status" aria-label="Filter by status">
+                <option value="">All statuses</option>
+                <option value="ok">ok</option>
+                <option value="fallback">fallback</option>
+                <option value="cache_hit">cache hit</option>
+                <option value="error">error</option>
+                <option value="rate_limited">rate limited</option>
+                <option value="budget_exceeded">budget exceeded</option>
+              </select>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table id="activity-table">
+              <thead>
+                <tr>
+                  <th>time</th>
+                  <th>team</th>
+                  <th>model</th>
+                  <th>provider</th>
+                  <th>route</th>
+                  <th>status</th>
+                  <th>tokens</th>
+                  <th>latency</th>
+                  <th>cost</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <p class="table-hint">Click any row to inspect full request metadata (prompts and API keys are never logged).</p>
+        </div>
+      </section>
+    </main>
+
+    <!-- ============ TAB 2: PLAYGROUND & TRAFFIC LAB ============ -->
+    <main id="tab-playground" class="tab-panel">
+      <section class="grid-2">
+        <div class="panel">
+          <div class="panel-head">
+            <h2>OpenAI-Compatible Playground</h2>
+            <span class="badge-sky" id="smart-preview">Smart router preview</span>
+          </div>
+
+          <form id="test-form" class="form-stack">
+            <div class="form-row-2">
+              <label>Team / API Key
+                <select id="test-team"></select>
+              </label>
+              <label>Custom Bearer Key (optional)
+                <input id="test-custom-key" placeholder="sk-..." autocomplete="off" />
+              </label>
+            </div>
+
+            <div class="form-row-2">
+              <label>Model
+                <select id="test-model">
+                  <option value="gpt-4o">gpt-4o</option>
+                </select>
+              </label>
+              <label class="toggle-field">Stream SSE tokens
+                <span class="toggle-wrap">
+                  <input type="checkbox" id="test-stream" checked />
+                  <span>Stream incremental chunks</span>
+                </span>
+              </label>
+            </div>
+
+            <div class="form-row-2">
+              <label>Temperature: <strong id="temp-val">0.7</strong>
+                <input type="range" id="test-temperature" min="0" max="2" step="0.1" value="0.7" />
+              </label>
+              <label>Max Tokens (optional)
+                <input type="number" id="test-max-tokens" min="1" max="8192" placeholder="default" />
+              </label>
+            </div>
+
+            <label>System Prompt (optional)
+              <input id="test-system" placeholder="You are a concise assistant." />
+            </label>
+
+            <label>User Message
+              <textarea id="test-message" rows="3">Say hi in five words.</textarea>
+            </label>
+
+            <div class="btn-row">
+              <button type="submit" class="btn-primary" id="btn-send-req">Send request</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h2>Response &amp; Telemetry</h2>
+            <div class="snippet-tabs" role="tablist">
+              <button type="button" class="mini-tab active" data-resp-view="rendered">Output</button>
+              <button type="button" class="mini-tab" data-resp-view="raw">Raw JSON</button>
+              <button type="button" class="mini-tab" data-resp-view="curl">cURL</button>
+              <button type="button" class="mini-tab" data-resp-view="python">Python SDK</button>
+            </div>
+          </div>
+
+          <div id="resp-meta-chips" class="meta-chips">
+            <span class="chip">Ready to send</span>
+          </div>
+
+          <pre id="test-output" class="output output-lg">Send a request to see live tokens, routing decisions, cache status, and cost.</pre>
+        </div>
+      </section>
+    </main>
+
+    <!-- ============ TAB 3: TEAMS, KEYS & CACHE ============ -->
+    <main id="tab-teams" class="tab-panel">
+      <section class="grid-2">
+        <div class="panel">
+          <div class="panel-head">
+            <h2>Team Budgets &amp; Token Buckets</h2>
+            <span class="badge-muted">Redis-backed</span>
+          </div>
+          <div id="teams-detail" class="teams"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h2>Exact-Match Response Cache</h2>
+            <button type="button" class="btn-danger btn-xs" id="btn-clear-cache">Clear cache</button>
+          </div>
+          <div id="cache-stats-panel" class="kv-grid"></div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <h2>Hashed API Key Registry</h2>
+            <p class="panel-sub">Keys are stored as SHA-256 hashes in Redis. Plaintext keys are shown once at creation and never stored or logged.</p>
+          </div>
+        </div>
+
+        <form id="create-key-form" class="key-create-row">
+          <select id="new-key-team" aria-label="Team for new key"></select>
+          <input id="new-key-name" placeholder="Key label (e.g. prod-worker)" maxlength="64" required />
+          <button type="submit" class="btn-primary">Create API key</button>
+        </form>
+
+        <div id="new-key-banner" class="secret-banner" hidden>
+          <div>
+            <strong>New API key issued (copy now - shown once):</strong>
+            <code id="new-key-value"></code>
+          </div>
+          <button type="button" class="btn-ghost btn-sm" id="btn-copy-new-key">Copy key</button>
+        </div>
+
+        <div class="table-wrap">
+          <table id="keys-table">
+            <thead>
+              <tr>
+                <th>name</th>
+                <th>team</th>
+                <th>prefix</th>
+                <th>status</th>
+                <th>created</th>
+                <th>last used</th>
+                <th>actions</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <!-- ============ TAB 4: ROUTING & CONFIG ============ -->
+    <main id="tab-routing" class="tab-panel">
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Request Execution Pipeline</h2>
+          <span class="badge-muted">End-to-end architecture</span>
+        </div>
+        <div class="pipeline">
+          <div class="pipe-node"><strong>01. Auth</strong><span>Bearer -> SHA-256 Redis</span></div>
+          <div class="pipe-node"><strong>02. Budget</strong><span>Window cap check</span></div>
+          <div class="pipe-node"><strong>03. Rate Limit</strong><span>Atomic Lua token bucket</span></div>
+          <div class="pipe-node"><strong>04. Smart Route</strong><span>Easy vs Hard heuristic</span></div>
+          <div class="pipe-node"><strong>05. Cache</strong><span>SHA-256 prompt + params</span></div>
+          <div class="pipe-node"><strong>06. Breakers</strong><span>Retry + Failover chain</span></div>
+          <div class="pipe-node"><strong>07. Telemetry</strong><span>Prom + OTel + Redacted JSON</span></div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Configured Models &amp; Pricing</h2>
+          <span class="badge-muted">config/providers.yaml</span>
+        </div>
+        <div class="table-wrap">
+          <table id="models-table">
+            <thead>
+              <tr><th>model</th><th>provider</th><th>upstream id</th><th>role</th><th>input / 1k</th><th>output / 1k</th></tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Routing, Resilience &amp; Endpoints</h2>
+        </div>
+        <div id="config-details" class="kv-grid"></div>
+        <div class="endpoint-links">
+          <a href="/metrics" target="_blank" rel="noopener">Prometheus /metrics</a>
+          <a href="/readyz" target="_blank" rel="noopener">Readiness /readyz</a>
+          <a href="/healthz" target="_blank" rel="noopener">Liveness /healthz</a>
+          <a href="/v1/models" target="_blank" rel="noopener">Models /v1/models</a>
+          <a href="/admin/config" target="_blank" rel="noopener">Config /admin/config</a>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Request Inspector Modal -->
+  <dialog id="req-modal" class="modal">
+    <div class="modal-head">
+      <h3>Request Metadata Inspector</h3>
+      <button type="button" class="btn-ghost btn-xs" id="btn-close-req-modal">Close</button>
+    </div>
+    <pre id="req-modal-body" class="output output-lg"></pre>
+  </dialog>
+
+  <!-- Admin Auth Modal -->
+  <dialog id="auth-modal" class="modal">
+    <div class="modal-head">
+      <h3>Admin Authentication</h3>
+      <button type="button" class="btn-ghost btn-xs" id="btn-close-auth-modal">Close</button>
+    </div>
+    <form id="auth-form" class="form-stack">
+      <p class="panel-sub" id="auth-modal-desc">Enter your gateway ADMIN_API_KEY to authorize breaker simulations, API key management, budget resets, and cache clears.</p>
+      <label>Admin API Key
+        <input id="admin-key-input" type="password" placeholder="ADMIN_API_KEY" autocomplete="off" />
+      </label>
+      <div class="btn-row">
+        <button type="submit" class="btn-primary">Verify &amp; Save</button>
+        <button type="button" class="btn-ghost" id="btn-clear-admin-key">Clear Key</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+  <script src="app.js"></script>
+</body>
+</html>
